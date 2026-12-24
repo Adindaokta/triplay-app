@@ -1,0 +1,8 @@
+{
+  "name": "Remix Triplay - Premium Nature Adventure",
+  "description": "Platform pemesanan wisata alam, hiking, trekking, camping, dan layanan outdoor petualangan healing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
