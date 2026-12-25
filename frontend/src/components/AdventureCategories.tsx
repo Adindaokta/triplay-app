@@ -25,6 +25,7 @@ export const AdventureCategories: React.FC<AdventureCategoriesProps> = ({
       accent: 'from-emerald-500/20 to-emerald-950/40',
       border: 'border-emerald-500/30',
       sample: 'Gunung Panderman, Gunung Penanggungan',
+      video: '/videos/video1.mp4',
       image: 'https://images.unsplash.com/photo-1551632811-561732d1e306?auto=format&fit=crop&w=800&q=80'
     },
     {
@@ -37,6 +38,7 @@ export const AdventureCategories: React.FC<AdventureCategoriesProps> = ({
       accent: 'from-teal-500/20 to-teal-950/40',
       border: 'border-teal-500/30',
       sample: 'Bukit Teletubbies Bromo, Kawah Ijen',
+      video: undefined as string | undefined,
       image: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=800&q=80'
     },
     {
@@ -49,12 +51,13 @@ export const AdventureCategories: React.FC<AdventureCategoriesProps> = ({
       accent: 'from-cyan-500/20 to-cyan-950/40',
       border: 'border-cyan-500/30',
       sample: 'Ranu Kumbolo Camp, Lembah Kidang',
+      video: '/videos/video3.mp4',
       image: 'https://images.unsplash.com/photo-1510312305653-8ed496efae75?auto=format&fit=crop&w=800&q=80'
     }
   ];
 
   return (
-    <section className="py-16 md:py-24 overflow-hidden">
+    <section id="adventure" className="scroll-mt-24 py-16 md:py-24 overflow-hidden section-divider">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         {/* SECTION HEADER WITH SCROLL ENTRANCE */}
         <div
@@ -107,15 +110,29 @@ export const AdventureCategories: React.FC<AdventureCategoriesProps> = ({
                     : ''
                 }`}
               >
-                {/* IMAGE & BADGE HEADER */}
+                {/* VIDEO / IMAGE & BADGE HEADER */}
                 <div className="h-56 relative overflow-hidden">
-                  <img
-                    src={cat.image}
-                    alt={cat.name}
-                    className="w-full h-full object-cover group-hover:scale-105 group-active:scale-100 transition-transform duration-700 ease-out"
-                    loading="lazy"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-neutral-950/40 to-transparent" />
+                  {cat.video ? (
+                    <video
+                      className="w-full h-full object-cover group-hover:scale-105 group-active:scale-100 transition-transform duration-700 ease-out"
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      preload="metadata"
+                      poster={cat.image}
+                    >
+                      <source src={cat.video} type="video/mp4" />
+                    </video>
+                  ) : (
+                    <img
+                      src={cat.image}
+                      alt={cat.name}
+                      className="w-full h-full object-cover group-hover:scale-105 group-active:scale-100 transition-transform duration-700 ease-out"
+                      loading="lazy"
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
                   
                   {/* FLOATING EMOJI BADGE */}
                   <div className="absolute top-4 right-4 w-12 h-12 rounded-2xl bg-black/50 backdrop-blur-md border border-white/20 flex items-center justify-center text-2xl shadow-lg group-hover:scale-110 group-active:scale-95 transition-transform duration-300">

@@ -7,6 +7,7 @@ export interface DestinationItem {
   price: number;
   location: string;
   altitude_mdpl: number;
+  daily_quota?: number;
   difficulty_level: 'Mudah' | 'Sedang' | 'Menantang';
   estimated_duration: string;
   meeting_point: string;
@@ -26,8 +27,30 @@ export interface ServiceItem {
   is_active: boolean;
 }
 
+export interface BookingPaymentInfo {
+  orderId: string;
+  gateway: string;
+  gatewayFee: number;
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded';
+  paymentMethod?: string | null;
+  snapToken?: string | null;
+  redirectUrl?: string | null;
+  expiredAt?: string | null;
+  paidAt?: string | null;
+}
+
+export interface ParticipantManifestItem {
+  fullName: string;
+  identityNumber: string;
+  age?: number | string;
+  emergencyPhone?: string;
+}
+
 export interface BookingRecord {
   id: string;
+  dbId?: number;
+  ticketCode?: string | null;
+  checkedInAt?: string | null;
   destinationId: number;
   destinationName: string;
   customerName: string;
@@ -37,11 +60,18 @@ export interface BookingRecord {
   participants: number;
   basePrice: number;
   selectedServices: { serviceId: number; name: string; price: number; quantity: number }[];
+  participantsManifest?: ParticipantManifestItem[];
+  waiverAccepted?: boolean;
+  expiresAt?: string | null;
   totalPrice: number;
   paymentMethod: 'bank_transfer' | 'app_payment' | 'cash';
-  paymentReceipt?: string; // Bukti transfer / QRIS
+  paymentReceipt?: string; // Bukti transfer / QRIS manual
   paymentReference?: string;
   paymentTime?: string;
+  payment?: BookingPaymentInfo | null;
+  assignedGuide?: string | null;
+  assignedPorter?: string | null;
+  assignedDriver?: string | null;
   status: 'waiting_payment' | 'confirmed' | 'completed' | 'cancelled';
   notes?: string;
   createdAt: string;

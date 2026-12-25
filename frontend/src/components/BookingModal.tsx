@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { DestinationItem, ServiceItem, BookingRecord } from '../data/triplayData';
+import React, { useEffect, useState } from 'react';
+import { DestinationItem, ServiceItem, BookingRecord, ParticipantManifestItem } from '../data/triplayData';
 import { calculateBookingTotal, formatRupiah } from '../utils/bookingRules';
-import { X, Calendar, Phone, Users, Check, AlertCircle, Sparkles, Upload, QrCode, CreditCard, Copy, CheckCircle } from 'lucide-react';
+import { api } from '../utils/api';
+import { X, Calendar, Phone, Users, Check, AlertCircle, Sparkles, Upload, CreditCard, Copy, CheckCircle, ShieldCheck } from 'lucide-react';
 
 interface BookingModalProps {
   destination: DestinationItem | null;
@@ -34,7 +35,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
     return {};
   });
-  const [paymentMethod, setPaymentMethod] = useState<'bank_transfer' | 'app_payment' | 'cash'>('bank_transfer');
+  const [paymentMethod, setPaymentMethod] = useState<'bank_transfer' | 'app_payment' | 'cash'>('app_payment');
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -42,6 +43,54 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [receiptImage, setReceiptImage] = useState<string>('');
   const [transferRef, setTransferRef] = useState('');
   const [copiedBank, setCopiedBank] = useState(false);
+
+  // Live daily quota
+  const [availability, setAvailability] = useState<{ dailyQuota: number; remaining: number } | null>(null);
+  const [waiverAccepted, setWaiverAccepted] = useState(false);
+
+  // Manifest peserta (Simaksi & Asuransi)
+  const [manifest, setManifest] = useState<ParticipantManifestItem[]>([
+    { fullName: userName && userName !== 'user' ? userName : '', identityNumber: '', age: '', emergencyPhone: '' }
+  ]);
+
+  useEffect(() => {
+    setManifest((prev) => {
+      if (prev.length === participants) return prev;
+      if (prev.length > participants) return prev.slice(0, participants);
+      const next = [...prev];
+      while (next.length < participants) {
+        next.push({ fullName: '', identityNumber: '', age: '', emergencyPhone: '' });
+      }
+      return next;
+    });
+  }, [participants]);
+
+  useEffect(() => {
+    let active = true;
+    api.getDestinationAvailability(destination.id, bookingDate)
+      .then((res) => {
+        if (active) setAvailability({ dailyQuota: res.dailyQuota, remaining: res.remaining });
+      })
+      .catch(() => {
+        if (active) {
+          const fallbackQuota = destination.daily_quota || 30;
+          setAvailability({ dailyQuota: fallbackQuota, remaining: fallbackQuota });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [destination.id, destination.daily_quota, bookingDate]);
+
+  const updateManifestField = (
+    idx: number,
+    field: keyof ParticipantManifestItem,
+    value: string
+  ) => {
+    setManifest((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item))
+    );
+  };
 
   // Calculate pricing
   const activeServiceCart = Object.entries(selectedServices)
@@ -111,8 +160,30 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       return;
     }
 
-    if ((paymentMethod === 'bank_transfer' || paymentMethod === 'app_payment') && !receiptImage) {
-      setErrorMsg('Wajib mengunggah bukti pembayaran transfer / QRIS agar admin dapat memverifikasi.');
+    if (availability && participants > availability.remaining) {
+      setErrorMsg(
+        availability.remaining > 0
+          ? `Kuota tersisa ${availability.remaining} orang untuk tanggal ${bookingDate}.`
+          : `Kuota harian untuk tanggal ${bookingDate} sudah penuh.`
+      );
+      return;
+    }
+
+    const incompleteMember = manifest.find(
+      (m) => !m.fullName.trim() || !m.identityNumber.trim()
+    );
+    if (incompleteMember) {
+      setErrorMsg('Mohon lengkapi Nama Lengkap dan NIK/No. KTP seluruh peserta untuk keperluan Simaksi.');
+      return;
+    }
+
+    if (!waiverAccepted) {
+      setErrorMsg('Wajib menyetujui syarat, ketentuan, dan pernyataan keselamatan pendakian.');
+      return;
+    }
+
+    if (paymentMethod === 'bank_transfer' && !receiptImage) {
+      setErrorMsg('Wajib mengunggah bukti transfer manual agar admin dapat memverifikasi.');
       return;
     }
 
@@ -139,11 +210,18 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       participants,
       basePrice,
       selectedServices: bookingServicesDetails,
+      participantsManifest: manifest.map((m) => ({
+        fullName: m.fullName.trim(),
+        identityNumber: m.identityNumber.trim(),
+        age: m.age ? Number(m.age) : undefined,
+        emergencyPhone: m.emergencyPhone?.trim() || undefined,
+      })),
+      waiverAccepted: true,
       totalPrice: grandTotal,
       paymentMethod,
-      paymentReceipt: paymentMethod === 'cash' ? undefined : receiptImage,
-      paymentReference: paymentMethod === 'cash' ? undefined : (transferRef.trim() || undefined),
-      paymentTime: paymentMethod === 'cash' ? undefined : `Hari ini, ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB`,
+      paymentReceipt: paymentMethod === 'bank_transfer' ? receiptImage : undefined,
+      paymentReference: paymentMethod === 'bank_transfer' ? (transferRef.trim() || undefined) : undefined,
+      paymentTime: paymentMethod === 'bank_transfer' ? `Hari ini, ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB` : undefined,
       status: 'waiting_payment',
       notes: notes.trim() || undefined,
       createdAt: new Date().toISOString()
@@ -196,6 +274,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 required
                 className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/15 text-white text-xs focus:outline-none focus:border-emerald-500"
               />
+              {availability && (
+                <div className={`text-[11px] mt-1.5 font-semibold ${availability.remaining === 0 ? 'text-red-400' : availability.remaining <= 5 ? 'text-amber-300' : 'text-emerald-400'}`}>
+                  {availability.remaining > 0
+                    ? `Kuota tersisa: ${availability.remaining} / ${availability.dailyQuota} orang`
+                    : `Kuota tanggal ini penuh (${availability.dailyQuota} orang)`}
+                </div>
+              )}
             </div>
 
             <div>
@@ -239,6 +324,65 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               required
               className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/15 text-white text-xs focus:outline-none focus:border-emerald-500"
             />
+          </div>
+
+          {/* MANIFEST PESERTA (SIMAKSI & ASURANSI) */}
+          <div className="space-y-3">
+            <label className="block text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-emerald-400" />
+                <span>Data Peserta / Manifest Simaksi *</span>
+              </span>
+              <span className="text-[10px] font-semibold text-neutral-400 normal-case">
+                {participants} peserta
+              </span>
+            </label>
+            <div className="space-y-2.5">
+              {manifest.map((member, idx) => (
+                <div
+                  key={idx}
+                  className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2.5"
+                >
+                  <div className="text-[11px] font-bold text-emerald-400">
+                    Peserta #{idx + 1}
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      value={member.fullName}
+                      onChange={(e) => updateManifestField(idx, 'fullName', e.target.value)}
+                      placeholder="Nama lengkap sesuai KTP *"
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/15 text-white text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={member.identityNumber}
+                      onChange={(e) => updateManifestField(idx, 'identityNumber', e.target.value)}
+                      placeholder="NIK / No. KTP *"
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/15 text-white text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                    <input
+                      type="number"
+                      min={5}
+                      max={100}
+                      value={member.age ?? ''}
+                      onChange={(e) => updateManifestField(idx, 'age', e.target.value)}
+                      placeholder="Usia (opsional)"
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/15 text-white text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                    <input
+                      type="tel"
+                      value={member.emergencyPhone ?? ''}
+                      onChange={(e) => updateManifestField(idx, 'emergencyPhone', e.target.value)}
+                      placeholder="No. HP darurat (opsional)"
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/15 text-white text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* ADD-ON SERVICES */}
@@ -320,8 +464,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </label>
             <div className="grid grid-cols-3 gap-2">
               {[
-                { id: 'bank_transfer' as const, name: 'Transfer Bank (TF)', desc: 'BCA / Mandiri' },
-                { id: 'app_payment' as const, name: 'QRIS / E-Wallet', desc: 'Scan Semua Bank' },
+                { id: 'app_payment' as const, name: 'Pembayaran Online', desc: 'QRIS / VA / E-Wallet' },
+                { id: 'bank_transfer' as const, name: 'Transfer Bank', desc: 'Verifikasi manual' },
                 { id: 'cash' as const, name: 'Bayar di Basecamp', desc: 'Tunai di posko' }
               ].map((m) => (
                 <button
@@ -405,64 +549,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </div>
           )}
 
-          {paymentMethod === 'app_payment' && (
-            <div className="p-4 rounded-2xl bg-teal-950/30 border border-teal-500/30 space-y-3">
-              <div className="flex items-center gap-2 text-teal-300 font-bold">
-                <QrCode className="w-4 h-4" />
-                <span>Pembayaran QRIS Nasional (GoPay, OVO, ShopeePay, Dana, BCA)</span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-center gap-4 p-3 bg-black/50 rounded-xl border border-white/10">
-                <div className="w-28 h-28 bg-white p-2 rounded-xl flex items-center justify-center shrink-0">
-                  <img
-                    src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=TRIPPLAY-HEALING-EXPEDITION-PAYMENT"
-                    alt="QRIS Barcode"
-                    className="w-full h-full"
-                  />
-                </div>
-                <div className="text-xs space-y-1">
-                  <div className="font-bold text-white">NMID: ID102026192801</div>
-                  <div className="text-neutral-400">Scan kode QR di samping memakai aplikasi e-wallet / mobile banking Anda.</div>
-                  <div className="text-emerald-400 font-bold mt-1">Total: {formatRupiah(grandTotal)}</div>
-                </div>
-              </div>
-
-              {/* BUKTI QRIS UPLOAD */}
-              <div>
-                <label className="block text-[11px] font-bold text-white mb-1.5">
-                  Unggah Screenshot Bukti Pembayaran QRIS Berhasil *
-                </label>
-                <div className="flex items-center gap-3">
-                  <label className="cursor-pointer px-4 py-2 rounded-xl bg-teal-600/30 hover:bg-teal-600/50 border border-teal-500/40 text-teal-200 font-bold text-xs flex items-center gap-2">
-                    <Upload className="w-4 h-4" />
-                    <span>Upload Screenshot QRIS</span>
-                    <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
-                  </label>
-                  <input
-                    type="text"
-                    value={transferRef}
-                    onChange={(e) => setTransferRef(e.target.value)}
-                    placeholder="No. Transaksi / RRN QRIS"
-                    className="flex-1 px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-white text-xs"
-                  />
-                </div>
-
-                {receiptImage && (
-                  <div className="mt-2.5 flex items-center gap-3 p-2 bg-black/40 rounded-xl border border-white/10">
-                    <img src={receiptImage} alt="Preview Bukti" className="w-14 h-14 object-cover rounded-lg border border-white/20" />
-                    <div>
-                      <div className="text-teal-300 font-bold text-xs flex items-center gap-1">
-                        <CheckCircle className="w-3.5 h-3.5" />
-                        <span>Screenshot Pembayaran Terlampir</span>
-                      </div>
-                      <div className="text-[10px] text-neutral-400">Struk akan diteruskan langsung ke layar verifikasi admin.</div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* NOTES */}
           <div>
             <label className="block text-xs font-bold text-neutral-300 mb-1">
@@ -495,6 +581,20 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </div>
           </div>
 
+          {/* WAIVER / SYARAT & KETENTUAN */}
+          <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={waiverAccepted}
+              onChange={(e) => setWaiverAccepted(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-emerald-500 rounded shrink-0"
+            />
+            <span className="text-[11px] text-neutral-300 leading-relaxed">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 inline mr-1 -mt-0.5" />
+              Saya menyetujui <strong className="text-white">syarat & ketentuan</strong>, aturan keselamatan pendakian (<em>Leave No Trace</em> & arahan ranger), serta kebijakan pembatalan/refund Triplay.
+            </span>
+          </label>
+
           {/* SUBMIT BUTTONS */}
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
@@ -506,9 +606,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-7 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-950 flex items-center gap-1.5"
+              disabled={availability !== null && availability.remaining === 0}
+              className="px-7 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-emerald-950 flex items-center gap-1.5"
             >
-              <span>Kirim Booking & Bukti Bayar</span>
+              <span>{paymentMethod === 'app_payment' ? 'Lanjutkan ke Pembayaran' : 'Konfirmasi Pemesanan'}</span>
             </button>
           </div>
         </form>

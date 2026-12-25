@@ -18,6 +18,7 @@ class Destination extends Model
         'meeting_point',
         'estimated_duration',
         'altitude_mdpl',
+        'daily_quota',
         'difficulty_level',
         'facilities',
         'safety_notes',

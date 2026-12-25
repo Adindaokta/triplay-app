@@ -55,7 +55,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-50 backdrop-blur-xl bg-black/85 border-b border-white/10 transition-all">
+    <header className="sticky top-0 z-50 backdrop-blur-xl bg-black/60 border-b border-white/10 transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between">
         {/* LOGO */}
         <button

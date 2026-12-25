@@ -1,20 +1,23 @@
 import React, { useState } from 'react';
 import { BookingRecord } from '../data/triplayData';
 import { formatRupiah } from '../utils/bookingRules';
-import { Package, Calendar, Eye, CheckCircle, Clock, CreditCard, Sparkles, Upload, AlertTriangle, ArrowRight, Compass } from 'lucide-react';
+import { Calendar, Eye, CheckCircle, Clock, CreditCard, Sparkles, Upload, AlertTriangle, ArrowRight, Compass, QrCode } from 'lucide-react';
 
 interface OrdersViewProps {
   orders: BookingRecord[];
   onExploreMore: () => void;
   onUpdateStatus: (orderId: string, status: BookingRecord['status']) => void;
   onUploadReceipt: (orderId: string, receiptUrl: string, ref: string) => void;
+  onPayNow?: (order: BookingRecord) => void;
+  onViewTicket?: (order: BookingRecord) => void;
 }
 
 export const OrdersView: React.FC<OrdersViewProps> = ({
   orders,
   onExploreMore,
-  onUpdateStatus,
-  onUploadReceipt
+  onUploadReceipt,
+  onPayNow,
+  onViewTicket
 }) => {
   const [filter, setFilter] = useState<'all' | 'waiting_payment' | 'confirmed' | 'completed'>('all');
   const [viewingReceipt, setViewingReceipt] = useState<string | null>(null);
@@ -202,10 +205,29 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                           <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
                           <span>Tiket dikonfirmasi oleh: <strong>{order.approvedBy}</strong></span>
                         </div>
-                        {order.status === 'confirmed' && (
-                          <div className="text-[11px] text-teal-200 bg-teal-950/40 border border-teal-500/30 p-2.5 rounded-xl flex items-center gap-2">
-                            <span className="text-base">📲</span>
-                            <span>E-Ticket resmi dan panduan basecamp telah terkirim ke <strong>WhatsApp ({order.customerPhone})</strong> dan <strong>Email</strong> Anda.</span>
+                        {(order.assignedGuide || order.assignedPorter || order.assignedDriver) && (
+                          <div className="text-[11px] text-neutral-200 bg-white/5 border border-white/10 p-2.5 rounded-xl space-y-0.5">
+                            <div className="font-bold text-emerald-300">Tim Lapangan Bertugas:</div>
+                            {order.assignedGuide && <div>• Guide: <strong>{order.assignedGuide}</strong></div>}
+                            {order.assignedPorter && <div>• Porter: <strong>{order.assignedPorter}</strong></div>}
+                            {order.assignedDriver && <div>• Shuttle/Ojek: <strong>{order.assignedDriver}</strong></div>}
+                          </div>
+                        )}
+                        {(order.status === 'confirmed' || order.status === 'completed') && (
+                          <div className="text-[11px] text-teal-200 bg-teal-950/40 border border-teal-500/30 p-2.5 rounded-xl flex items-center justify-between gap-2 flex-wrap">
+                            <span>
+                              E-Ticket resmi {order.ticketCode && <strong className="font-mono text-emerald-300">{order.ticketCode}</strong>} sudah terbit dan siap dicetak.
+                            </span>
+                            {onViewTicket && (
+                              <button
+                                type="button"
+                                onClick={() => onViewTicket(order)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>Lihat E-Ticket & QR</span>
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -224,10 +246,38 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       </div>
                     </div>
 
-                    {/* RECEIPT STATUS */}
-                    <div className="pt-3 border-t border-white/10">
-                      <div className="text-xs font-bold text-neutral-300 mb-2">
-                        Status Bukti Transfer:
+                    {/* GATEWAY PAYMENT / RECEIPT STATUS */}
+                    <div className="pt-3 border-t border-white/10 space-y-3">
+                      {order.status === 'waiting_payment' && onPayNow && order.paymentMethod !== 'cash' && (
+                        <button
+                          type="button"
+                          onClick={() => onPayNow(order)}
+                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition shadow-lg shadow-emerald-950"
+                        >
+                          <CreditCard className="w-4 h-4" />
+                          <span>Bayar Sekarang</span>
+                        </button>
+                      )}
+
+                      {(order.status === 'confirmed' || order.status === 'completed') && onViewTicket && (
+                        <button
+                          type="button"
+                          onClick={() => onViewTicket(order)}
+                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition"
+                        >
+                          <QrCode className="w-4 h-4" />
+                          <span>Buka E-Ticket & QR Check-In</span>
+                        </button>
+                      )}
+
+                      {order.payment && order.payment.gatewayFee > 0 && (
+                        <div className="text-[11px] text-neutral-400">
+                          Status Gateway: <span className="text-emerald-300 font-bold uppercase">{order.payment.status}</span> • Ref: <span className="font-mono text-white">{order.payment.orderId}</span>
+                        </div>
+                      )}
+
+                      <div className="text-xs font-bold text-neutral-300">
+                        Status Bukti Pembayaran:
                       </div>
 
                       {order.paymentReceipt ? (

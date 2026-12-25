@@ -3,6 +3,7 @@ import type {
   BookingRecord,
   DestinationItem,
   ExpenseRecord,
+  ParticipantManifestItem,
   ServiceItem,
   UserAccount,
   UserProfile,
@@ -90,10 +91,51 @@ export interface MonthlyFinanceStat {
 export interface FinanceSummary {
   totalRevenue: number;
   totalExpense: number;
+  totalGatewayFees: number;
   netProfit: number;
   totalBookings: number;
   pendingBookings: number;
   monthlyStats: MonthlyFinanceStat[];
+}
+
+export interface PaymentCreateResponse {
+  mode: 'midtrans' | 'sandbox_simulation';
+  snapToken: string;
+  redirectUrl: string | null;
+  clientKey: string;
+  isProduction: boolean;
+  snapJsUrl: string;
+  payment: {
+    orderId: string;
+    gateway: string;
+    amount: number;
+    gatewayFee: number;
+    status: string;
+    expiredAt: string | null;
+    paidAt: string | null;
+  };
+}
+
+export interface ETicketData {
+  bookingId: string;
+  ticketCode: string;
+  qrPayload: string;
+  customerName: string;
+  customerPhone: string;
+  destinationName: string;
+  location: string;
+  meetingPoint: string;
+  bookingDate: string;
+  participants: number;
+  manifest?: ParticipantManifestItem[];
+  services: { name: string; quantity: number }[];
+  totalPrice: number;
+  paymentStatus: string;
+  paymentMethod: string;
+  assignedGuide?: string | null;
+  assignedPorter?: string | null;
+  assignedDriver?: string | null;
+  checkedInAt: string;
 }
 
 export interface AuthUser {
@@ -154,6 +196,16 @@ export const api = {
   // Catalog (Public)
   async getDestinations(): Promise<DestinationItem[]> {
     const res = await request<{ data: DestinationItem[] }>('/destinations');
+    return res.data;
+  },
+
+  async getDestinationAvailability(
+    destinationId: number,
+    date: string
+  ): Promise<{ destinationId: number; date: string; dailyQuota: number; bookedCount: number; remaining: number }> {
+    const res = await request<{
+      data: { destinationId: number; date: string; dailyQuota: number; bookedCount: number; remaining: number };
+    }>(`/destinations/${destinationId}/availability?date=${encodeURIComponent(date)}`);
     return res.data;
   },
 
@@ -222,6 +274,42 @@ export const api = {
       body: JSON.stringify({ status, approvedBy }),
     });
     return res.data;
+  },
+
+  // Payment Gateway & E-Ticket
+  async createPayment(bookingId: string): Promise<PaymentCreateResponse> {
+    return await request<PaymentCreateResponse>(`/payments/create/${encodeURIComponent(bookingId)}`, {
+      method: 'POST',
+    });
+  },
+
+  async simulatePayment(bookingId: string, paymentType: 'qris' | 'bank_transfer' | 'gopay' = 'qris'): Promise<BookingRecord> {
+    const res = await request<{ data: BookingRecord }>(`/payments/simulate/${encodeURIComponent(bookingId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ paymentType }),
+    });
+    return res.data;
+  },
+
+  async getTicket(bookingId: string): Promise<ETicketData> {
+    const res = await request<{ data: ETicketData }>(`/bookings/${encodeURIComponent(bookingId)}/ticket`);
+    return res.data;
+  },
+
+  async checkInBooking(identifier: string): Promise<{ message: string; data: BookingRecord }> {
+    return await request<{ message: string; data: BookingRecord }>(`/admin/bookings/${encodeURIComponent(identifier)}/check-in`, {
+      method: 'POST',
+    });
+  },
+
+  async assignBookingStaff(
+    identifier: string,
+    payload: { assignedGuide?: string; assignedPorter?: string; assignedDriver?: string }
+  ): Promise<{ message: string; data: BookingRecord }> {
+    return await request<{ message: string; data: BookingRecord }>(`/admin/bookings/${encodeURIComponent(identifier)}/assign`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
   },
 
   // Admin

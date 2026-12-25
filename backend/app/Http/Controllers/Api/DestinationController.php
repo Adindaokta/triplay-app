@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Booking;
 use App\Models\Destination;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -32,6 +33,36 @@ class DestinationController extends Controller
         ]);
     }
 
+    public function availability(Request $request, int $id): JsonResponse
+    {
+        $destination = Destination::findOrFail($id);
+        $date = $request->query('date', now()->toDateString());
+
+        // Bebaskan kuota booking yang sudah melewati batas waktu bayar
+        Booking::where('destination_id', $destination->id)
+            ->where('status', 'waiting_payment')
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '<=', now())
+            ->update(['status' => 'cancelled']);
+
+        $booked = (int) Booking::where('destination_id', $destination->id)
+            ->whereDate('booking_date', $date)
+            ->whereIn('status', ['pending', 'waiting_payment', 'paid', 'confirmed', 'completed'])
+            ->sum('participant_count');
+
+        $quota = (int) ($destination->daily_quota ?: 30);
+
+        return response()->json([
+            'data' => [
+                'destinationId' => $destination->id,
+                'date' => (string) $date,
+                'dailyQuota' => $quota,
+                'bookedCount' => $booked,
+                'remaining' => max(0, $quota - $booked),
+            ],
+        ]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -45,6 +76,7 @@ class DestinationController extends Controller
             'meeting_point' => ['nullable', 'string', 'max:255'],
             'estimated_duration' => ['nullable', 'string', 'max:255'],
             'altitude_mdpl' => ['nullable', 'integer', 'min:0'],
+            'daily_quota' => ['nullable', 'integer', 'min:1'],
             'difficulty_level' => ['nullable', 'string'],
             'facilities' => ['nullable'],
             'safety_notes' => ['nullable'],
@@ -67,6 +99,7 @@ class DestinationController extends Controller
             'meeting_point' => $validated['meeting_point'] ?? null,
             'estimated_duration' => $validated['estimated_duration'] ?? null,
             'altitude_mdpl' => $validated['altitude_mdpl'] ?? 0,
+            'daily_quota' => $validated['daily_quota'] ?? 30,
             'difficulty_level' => $this->normalizeDifficultyToDb($validated['difficulty_level'] ?? 'Sedang'),
             'facilities' => $this->encodeList($validated['facilities'] ?? []),
             'safety_notes' => $this->encodeList($validated['safety_notes'] ?? []),
@@ -92,6 +125,7 @@ class DestinationController extends Controller
             'meeting_point' => ['nullable', 'string', 'max:255'],
             'estimated_duration' => ['nullable', 'string', 'max:255'],
             'altitude_mdpl' => ['nullable', 'integer', 'min:0'],
+            'daily_quota' => ['nullable', 'integer', 'min:1'],
             'difficulty_level' => ['nullable', 'string'],
             'facilities' => ['nullable'],
             'safety_notes' => ['nullable'],
@@ -145,6 +179,7 @@ class DestinationController extends Controller
             'price' => (float) $d->price,
             'location' => $d->location ?: 'Jawa Timur',
             'altitude_mdpl' => (int) ($d->altitude_mdpl ?: 0),
+            'daily_quota' => (int) ($d->daily_quota ?: 30),
             'difficulty_level' => match ($d->difficulty_level) {
                 'easy' => 'Mudah',
                 'hard' => 'Menantang',

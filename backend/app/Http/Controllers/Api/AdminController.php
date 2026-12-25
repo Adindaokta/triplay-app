@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceLog;
 use App\Models\Booking;
 use App\Models\Expense;
+use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -174,6 +175,7 @@ class AdminController extends Controller
         $paidStatuses = ['confirmed', 'completed', 'paid'];
         $totalRevenue = (float) Booking::whereIn('status', $paidStatuses)->sum('total_price');
         $totalExpense = (float) Expense::sum('amount');
+        $totalGatewayFees = (float) Payment::where('status', 'paid')->sum('gateway_fee');
 
         $monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
         $monthlyStats = [];
@@ -204,7 +206,8 @@ class AdminController extends Controller
             'data' => [
                 'totalRevenue' => $totalRevenue,
                 'totalExpense' => $totalExpense,
-                'netProfit' => $totalRevenue - $totalExpense,
+                'totalGatewayFees' => $totalGatewayFees,
+                'netProfit' => $totalRevenue - $totalExpense - $totalGatewayFees,
                 'totalBookings' => Booking::count(),
                 'pendingBookings' => Booking::whereIn('status', ['pending', 'waiting_payment'])->count(),
                 'monthlyStats' => $monthlyStats,

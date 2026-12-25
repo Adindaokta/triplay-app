@@ -39,9 +39,10 @@ import {
   CustomerNotification,
   AdminTeamNotification
 } from './data/triplayData';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, CreditCard, ShieldCheck, X } from 'lucide-react';
 import { formatRupiah } from './utils/bookingRules';
-import { api, getStoredToken, setStoredToken, type MonthlyFinanceStat } from './utils/api';
+import { api, getStoredToken, setStoredToken, type ETicketData, type MonthlyFinanceStat } from './utils/api';
+import { ETicketModal } from './components/ETicketModal';
 
 function DestinationsSectionHeader({
   selectedCategory,
@@ -131,8 +132,15 @@ export default function App() {
   const [attendanceLogs, setAttendanceLogs] = useState<AttendanceRecord[]>(INITIAL_ATTENDANCE);
   const [expenses, setExpenses] = useState<ExpenseRecord[]>(INITIAL_EXPENSES);
   const [monthlyStats, setMonthlyStats] = useState<MonthlyFinanceStat[]>([]);
+  const [totalGatewayFees, setTotalGatewayFees] = useState<number>(0);
   const [customerNotifications, setCustomerNotifications] = useState<CustomerNotification[]>(INITIAL_CUSTOMER_NOTIFICATIONS);
   const [adminNotifications, setAdminNotifications] = useState<AdminTeamNotification[]>(INITIAL_ADMIN_NOTIFICATIONS);
+
+  // Payment Gateway & E-Ticket State
+  const [activeTicket, setActiveTicket] = useState<ETicketData | null>(null);
+  const [simPaymentBooking, setSimPaymentBooking] = useState<BookingRecord | null>(null);
+  const [simPaymentType, setSimPaymentType] = useState<'qris' | 'bank_transfer' | 'gopay'>('qris');
+  const [isPaying, setIsPaying] = useState(false);
 
   // Modal State
   const [selectedDetailDest, setSelectedDetailDest] = useState<DestinationItem | null>(null);
@@ -153,6 +161,7 @@ export default function App() {
     try {
       const summary = await api.getFinanceSummary();
       setMonthlyStats(summary.monthlyStats || []);
+      setTotalGatewayFees(summary.totalGatewayFees || 0);
     } catch (err) {
       console.warn('Gagal memuat ringkasan keuangan:', err);
     }
@@ -182,6 +191,7 @@ export default function App() {
         setExpenses(apiExpenses);
         setAttendanceLogs(apiAttendance);
         setMonthlyStats(apiFinance.monthlyStats || []);
+        setTotalGatewayFees(apiFinance.totalGatewayFees || 0);
       } catch (err) {
         console.warn('Gagal memuat data admin dari backend:', err);
       }
@@ -316,7 +326,123 @@ export default function App() {
     if (userRole === 'user') {
       setCurrentTab('orders');
     }
-    showToast(`Tiket ${savedBooking.destinationName} berhasil dipesan! Bukti transfer tersimpan.`);
+
+    if (savedBooking.paymentMethod === 'app_payment' && getStoredToken()) {
+      await handlePayNow(savedBooking);
+      return;
+    }
+
+    showToast(`Tiket ${savedBooking.destinationName} berhasil dipesan!`);
+  };
+
+  const loadMidtransSnap = (scriptUrl: string, clientKey: string): Promise<void> => {
+    return new Promise((resolve, reject) => {
+      if ((window as unknown as { snap?: unknown }).snap) {
+        resolve();
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = scriptUrl;
+      script.setAttribute('data-client-key', clientKey);
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error('Gagal memuat popup Midtrans Snap.'));
+      document.body.appendChild(script);
+    });
+  };
+
+  const handlePayNow = async (order: BookingRecord) => {
+    if (!getStoredToken()) {
+      setIsLoginModalOpen(true);
+      return;
+    }
+    try {
+      const resp = await api.createPayment(order.id);
+      if (resp.mode === 'sandbox_simulation') {
+        setSimPaymentBooking(order);
+        return;
+      }
+
+      await loadMidtransSnap(resp.snapJsUrl, resp.clientKey);
+      const snap = (window as unknown as { snap?: { pay: (t: string, cb: Record<string, () => void>) => void } }).snap;
+      if (snap) {
+        snap.pay(resp.snapToken, {
+          onSuccess: async () => {
+            showToast('Pembayaran berhasil! Memperbarui status & E-Ticket...');
+            await loadAuthorizedData(userRole);
+          },
+          onPending: async () => {
+            showToast('Menunggu penyelesaian pembayaran Anda.');
+            await loadAuthorizedData(userRole);
+          },
+          onError: () => {
+            showToast('Pembayaran gagal atau dibatalkan.');
+          },
+        });
+      } else if (resp.redirectUrl) {
+        window.open(resp.redirectUrl, '_blank');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memulai pembayaran.');
+    }
+  };
+
+  const handleConfirmSimulatedPayment = async () => {
+    if (!simPaymentBooking) return;
+    setIsPaying(true);
+    try {
+      const updated = await api.simulatePayment(simPaymentBooking.id, simPaymentType);
+      setBookings((prev) => prev.map((b) => (b.id === simPaymentBooking.id ? updated : b)));
+      setSimPaymentBooking(null);
+      showToast('Pembayaran sukses! E-Ticket & QR Code berhasil diterbitkan.');
+      const ticket = await api.getTicket(updated.id);
+      setActiveTicket(ticket);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memproses simulasi pembayaran.');
+    } finally {
+      setIsPaying(false);
+    }
+  };
+
+  const handleViewTicket = async (order: BookingRecord) => {
+    try {
+      const ticket = await api.getTicket(order.id);
+      setActiveTicket(ticket);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'E-Ticket belum tersedia untuk pesanan ini.');
+    }
+  };
+
+  const handleCheckInBooking = async (booking: BookingRecord) => {
+    try {
+      const res = await api.checkInBooking(booking.ticketCode || booking.id);
+      setBookings((prev) => prev.map((b) => (b.id === booking.id ? res.data : b)));
+      showToast(res.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal verifikasi check-in.');
+    }
+  };
+
+  const handleCheckInByCode = async (rawCode: string) => {
+    try {
+      const res = await api.checkInBooking(rawCode);
+      setBookings((prev) => prev.map((b) => (b.id === res.data.id ? res.data : b)));
+      showToast(res.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Kode tiket tidak ditemukan atau sudah dipakai.');
+    }
+  };
+
+  const handleAssignStaff = async (
+    bookingId: string,
+    staff: { assignedGuide?: string; assignedPorter?: string; assignedDriver?: string }
+  ) => {
+    try {
+      const res = await api.assignBookingStaff(bookingId, staff);
+      setBookings((prev) => prev.map((b) => (b.id === bookingId ? res.data : b)));
+      showToast(res.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan penugasan tim.');
+    }
   };
 
   const handleUploadReceipt = async (orderId: string, receiptUrl: string, ref: string) => {
@@ -583,6 +709,7 @@ export default function App() {
           attendanceLogs={attendanceLogs}
           expenses={expenses}
           monthlyStats={monthlyStats}
+          totalGatewayFees={totalGatewayFees}
           adminNotifications={adminNotifications}
           onBackToWebsite={() => setCurrentTab('home')}
           onLogout={handleLogout}
@@ -594,6 +721,10 @@ export default function App() {
           onDeleteUser={handleDeleteUser}
           onApproveBooking={handleApproveBooking}
           onRejectBooking={handleRejectBooking}
+          onCheckInBooking={handleCheckInBooking}
+          onCheckInByCode={handleCheckInByCode}
+          onAssignStaff={handleAssignStaff}
+          onViewTicket={handleViewTicket}
           onAddAttendance={handleAddAttendance}
           onAddStaff={(s) => setStaffList([...staffList, s])}
           onAddExpense={async (exp) => {
@@ -635,7 +766,12 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-white flex flex-col selection:bg-emerald-500 selection:text-black">
+    <div className="relative min-h-screen text-white flex flex-col selection:bg-emerald-500 selection:text-black">
+      {/* BACKGROUND RANU KUMBOLO (DARI BACKEND layouts/app.blade.php) */}
+      <div className="triplay-page-bg" aria-hidden="true" />
+      <div className="page-overlay" aria-hidden="true" />
+
+      <div className="relative z-10 min-h-screen flex flex-col">
       {/* TOAST NOTIFIKASI */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-5 py-3 rounded-2xl bg-emerald-600 text-white font-bold text-sm shadow-2xl animate-in slide-in-from-bottom-5 duration-200">
@@ -719,6 +855,175 @@ export default function App() {
                 }
               }}
             />
+
+            {/* ABOUT TRIPLAY (SELARAS DENGAN home.blade.php) */}
+            <section id="about" className="scroll-mt-24 py-20 md:py-24 section-divider">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6">
+                <div className="grid lg:grid-cols-2 gap-12 items-center">
+                  <div>
+                    <span className="inline-flex items-center px-4 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-400/20 text-emerald-300 text-xs font-bold tracking-wider uppercase mb-4">
+                      ABOUT TRIPLAY
+                    </span>
+                    <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white mb-6 leading-tight">
+                      Platform untuk Menikmati{' '}
+                      <span className="text-emerald-400">Healing Trip</span>{' '}
+                      yang Lebih Praktis
+                    </h2>
+                    <p className="text-neutral-300 text-base sm:text-lg leading-relaxed mb-5">
+                      Triplay hadir untuk membantu pengguna menemukan destinasi, melihat detail paket,
+                      dan melakukan pemesanan secara lebih rapi tanpa harus berpindah-pindah platform.
+                    </p>
+                    <p className="text-neutral-400 text-base leading-relaxed">
+                      Dilengkapi layanan tambahan terintegrasi, riwayat transaksi, profil darurat pendaki,
+                      hingga dashboard admin untuk memantau pemesanan dan laporan keuangan secara langsung.
+                    </p>
+                  </div>
+
+                  <div className="soft-card rounded-3xl p-6 sm:p-8">
+                    <div className="grid grid-cols-2 gap-4 sm:gap-6">
+                      <div className="rounded-2xl bg-white/5 border border-white/10 p-5 sm:p-6">
+                        <div className="text-3xl font-black text-emerald-400 mb-2">3+</div>
+                        <div className="text-neutral-300 text-sm">Kategori Petualangan</div>
+                      </div>
+                      <div className="rounded-2xl bg-white/5 border border-white/10 p-5 sm:p-6">
+                        <div className="text-3xl font-black text-emerald-400 mb-2">24/7</div>
+                        <div className="text-neutral-300 text-sm">Akses Informasi</div>
+                      </div>
+                      <div className="rounded-2xl bg-white/5 border border-white/10 p-5 sm:p-6">
+                        <div className="text-3xl font-black text-emerald-400 mb-2">Easy</div>
+                        <div className="text-neutral-300 text-sm">Booking Flow</div>
+                      </div>
+                      <div className="rounded-2xl bg-white/5 border border-white/10 p-5 sm:p-6">
+                        <div className="text-3xl font-black text-emerald-400 mb-2">Aman</div>
+                        <div className="text-neutral-300 text-sm">Validasi & Simaksi</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* CONTACT & PARTNER PEMBAYARAN (SELARAS DENGAN home.blade.php) */}
+            <section id="contact" className="scroll-mt-24 py-20 md:py-24 section-divider">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6">
+                <div className="text-center max-w-3xl mx-auto mb-14">
+                  <span className="inline-flex items-center px-4 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-400/20 text-emerald-300 text-xs font-bold tracking-wider uppercase mb-4">
+                    CONTACT
+                  </span>
+                  <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white mb-4">
+                    Hubungi dan Ikuti <span className="text-emerald-400">Triplay</span>
+                  </h2>
+                  <p className="text-neutral-300 text-base sm:text-lg leading-relaxed">
+                    Informasi kontak, sosial media, layanan, dan partner pembayaran Triplay
+                    dalam satu tempat agar pengguna lebih mudah mendapatkan bantuan.
+                  </p>
+                </div>
+
+                <div className="soft-card rounded-3xl p-8 sm:p-10">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10">
+                    <div className="space-y-6">
+                      <div className="flex items-center gap-3">
+                        <div className="w-12 h-12 rounded-2xl bg-emerald-600 flex items-center justify-center text-white font-black text-xl">
+                          T
+                        </div>
+                        <div>
+                          <h3 className="text-2xl font-black text-white leading-none">Triplay.</h3>
+                          <p className="text-neutral-400 text-xs mt-1">Healing Trip</p>
+                        </div>
+                      </div>
+                      <p className="text-neutral-300 text-xs leading-relaxed">
+                        Platform booking trip dan layanan pendukung perjalanan seperti ojek,
+                        sewa perlengkapan, guide, dan dokumentasi.
+                      </p>
+                      <a
+                        href="https://wa.me/6281234567890"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition shadow-lg shadow-emerald-950"
+                      >
+                        Hubungi Tim Triplay
+                      </a>
+                    </div>
+
+                    <div>
+                      <h4 className="text-white font-black text-base mb-4">Partner Pembayaran</h4>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        {['BCA', 'BRI', 'BNI', 'Mandiri', 'GoPay', 'QRIS'].map((bank) => (
+                          <div
+                            key={bank}
+                            className="rounded-xl bg-white/5 border border-white/10 px-2 py-2.5 text-center text-white text-xs font-bold"
+                          >
+                            {bank}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h4 className="text-white font-black text-base mb-4">Navigasi</h4>
+                      <ul className="space-y-3 text-neutral-300 text-xs">
+                        <li>
+                          <button onClick={() => setCurrentTab('home')} className="hover:text-emerald-400 transition">
+                            Beranda
+                          </button>
+                        </li>
+                        <li>
+                          <a href="#about" className="hover:text-emerald-400 transition">
+                            Tentang Kami
+                          </a>
+                        </li>
+                        <li>
+                          <button onClick={() => setCurrentTab('destinations')} className="hover:text-emerald-400 transition">
+                            Adventure
+                          </button>
+                        </li>
+                        <li>
+                          <button onClick={() => setCurrentTab('services')} className="hover:text-emerald-400 transition">
+                            Semua Services
+                          </button>
+                        </li>
+                      </ul>
+                    </div>
+
+                    <div>
+                      <h4 className="text-white font-black text-base mb-4">Terhubung dengan Kami</h4>
+                      <ul className="space-y-3 text-neutral-300 text-xs">
+                        <li>
+                          <a
+                            href="https://wa.me/6281234567890"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center gap-3 hover:text-emerald-400 transition"
+                          >
+                            <span className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-white text-[10px] font-bold">
+                              WA
+                            </span>
+                            <span>+62 812-3456-7890</span>
+                          </a>
+                        </li>
+                        <li>
+                          <a
+                            href="mailto:hello@triplay.online"
+                            className="flex items-center gap-3 hover:text-emerald-400 transition"
+                          >
+                            <span className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-white text-[10px] font-bold">
+                              @
+                            </span>
+                            <span>hello@triplay.online</span>
+                          </a>
+                        </li>
+                        <li className="flex items-center gap-3">
+                          <span className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-white text-[10px] font-bold">
+                            IG
+                          </span>
+                          <span>@triplay.id</span>
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
         )}
 
@@ -870,12 +1175,14 @@ export default function App() {
               showToast(`Status pesanan ${id} diperbarui!`);
             }}
             onUploadReceipt={handleUploadReceipt}
+            onPayNow={handlePayNow}
+            onViewTicket={handleViewTicket}
           />
         )}
       </main>
 
       {/* FOOTER */}
-      <footer className="border-t border-white/10 bg-neutral-950 py-12 mt-20">
+      <footer className="section-divider bg-black/45 backdrop-blur-md py-10 mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-12">
             <div className="space-y-4">
@@ -996,6 +1303,77 @@ export default function App() {
         }}
       />
 
+      <ETicketModal ticket={activeTicket} onClose={() => setActiveTicket(null)} />
+
+      {/* MODAL SIMULASI PEMBAYARAN SANDBOX (LOKAL SAAT MIDTRANS KEY BELUM DIISI) */}
+      {simPaymentBooking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+          <div className="w-full max-w-md bg-neutral-950 border border-emerald-500/40 rounded-3xl overflow-hidden shadow-2xl">
+            <div className="p-5 border-b border-white/10 flex items-center justify-between bg-emerald-950/40">
+              <div className="flex items-center gap-2.5">
+                <CreditCard className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <h3 className="text-base font-black text-white">Pembayaran Sandbox Midtrans</h3>
+                  <p className="text-[11px] text-emerald-300">Mode uji lokal (isi MIDTRANS_SERVER_KEY untuk live)</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSimPaymentBooking(null)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-1">
+                <div className="text-neutral-400">Destinasi</div>
+                <div className="text-white font-bold text-sm">{simPaymentBooking.destinationName}</div>
+                <div className="text-emerald-400 font-black text-xl pt-1">{formatRupiah(simPaymentBooking.totalPrice)}</div>
+              </div>
+
+              <div>
+                <div className="font-bold text-neutral-300 mb-2">Pilih Kanal Uji Pembayaran:</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'qris' as const, label: 'QRIS (0.7%)' },
+                    { id: 'bank_transfer' as const, label: 'VA (Rp4.000)' },
+                    { id: 'gopay' as const, label: 'GoPay (2%)' },
+                  ].map((ch) => (
+                    <button
+                      type="button"
+                      key={ch.id}
+                      onClick={() => setSimPaymentType(ch.id)}
+                      className={`py-2.5 px-2 rounded-xl border font-bold transition ${
+                        simPaymentType === ch.id
+                          ? 'bg-emerald-600/25 border-emerald-400 text-white'
+                          : 'bg-white/5 border-white/10 text-neutral-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2 text-[11px] text-neutral-400 bg-black/40 p-3 rounded-xl border border-white/10">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span>Simulasi ini menjalankan alur lengkap server: mencatat biaya fee gateway, mengonfirmasi booking, dan langsung menerbitkan <strong>E-Ticket & QR Code</strong> unik.</span>
+              </div>
+
+              <button
+                type="button"
+                disabled={isPaying}
+                onClick={handleConfirmSimulatedPayment}
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-sm transition shadow-lg shadow-emerald-950"
+              >
+                {isPaying ? 'Memproses...' : 'Konfirmasi Bayar (Simulasi Lunas)'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <RegisterModal
         isOpen={isRegisterModalOpen}
         onClose={() => setIsRegisterModalOpen(false)}
@@ -1005,6 +1383,7 @@ export default function App() {
           setIsLoginModalOpen(true);
         }}
       />
+      </div>
     </div>
   );
 }

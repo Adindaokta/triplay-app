@@ -53,6 +53,7 @@ interface AdminPanelProps {
   attendanceLogs: AttendanceRecord[];
   expenses: ExpenseRecord[];
   monthlyStats?: MonthlyFinanceStat[];
+  totalGatewayFees?: number;
   adminNotifications: AdminTeamNotification[];
   onBackToWebsite: () => void;
   onLogout: () => void;
@@ -64,6 +65,10 @@ interface AdminPanelProps {
   onDeleteUser: (id: number) => void;
   onApproveBooking: (id: string, staffName: string) => void;
   onRejectBooking: (id: string) => void;
+  onCheckInBooking?: (booking: BookingRecord) => void;
+  onCheckInByCode?: (code: string) => void;
+  onAssignStaff?: (bookingId: string, staff: { assignedGuide?: string; assignedPorter?: string; assignedDriver?: string }) => void;
+  onViewTicket?: (booking: BookingRecord) => void;
   onAddAttendance: (type: 'Masuk' | 'Keluar', notes?: string) => void;
   onAddStaff: (staff: AdminStaff) => void;
   onAddExpense: (exp: ExpenseRecord) => void;
@@ -83,6 +88,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   attendanceLogs,
   expenses,
   monthlyStats = [],
+  totalGatewayFees = 0,
   adminNotifications,
   onBackToWebsite,
   onLogout,
@@ -94,6 +100,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onDeleteUser,
   onApproveBooking,
   onRejectBooking,
+  onCheckInBooking,
+  onCheckInByCode,
+  onAssignStaff,
+  onViewTicket,
   onAddAttendance,
   onAddStaff,
   onAddExpense,
@@ -107,6 +117,53 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // Modals state
   const [viewingReceiptBooking, setViewingReceiptBooking] = useState<BookingRecord | null>(null);
   const [confirmationModalBooking, setConfirmationModalBooking] = useState<BookingRecord | null>(null);
+  const [assignModalBooking, setAssignModalBooking] = useState<BookingRecord | null>(null);
+  const [assignGuide, setAssignGuide] = useState('');
+  const [assignPorter, setAssignPorter] = useState('');
+  const [assignDriver, setAssignDriver] = useState('');
+  const [qrInput, setQrInput] = useState('');
+  const [qrCameraMsg, setQrCameraMsg] = useState<string | null>(null);
+
+  const openAssignModal = (booking: BookingRecord) => {
+    setAssignModalBooking(booking);
+    setAssignGuide(booking.assignedGuide || '');
+    setAssignPorter(booking.assignedPorter || '');
+    setAssignDriver(booking.assignedDriver || '');
+  };
+
+  const handleScanCameraQr = async () => {
+    setQrCameraMsg(null);
+    const w = window as unknown as { BarcodeDetector?: new (opts: { formats: string[] }) => { detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue: string }>> } };
+    if (!w.BarcodeDetector || !navigator.mediaDevices?.getUserMedia) {
+      setQrCameraMsg('Browser ini tidak mendukung scan kamera QR otomatis. Gunakan scanner USB atau tempel kode tiket di kolom di samping.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      await video.play();
+      const detector = new w.BarcodeDetector({ formats: ['qr_code'] });
+      let found: string | null = null;
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        const codes = await detector.detect(video);
+        if (codes.length > 0 && codes[0].rawValue) {
+          found = codes[0].rawValue;
+          break;
+        }
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      if (found) {
+        setQrInput(found);
+        if (onCheckInByCode) onCheckInByCode(found);
+      } else {
+        setQrCameraMsg('QR Code tidak terdeteksi dalam 10 detik. Coba lagi atau masukkan kode tiket manual.');
+      }
+    } catch {
+      setQrCameraMsg('Izin kamera ditolak atau tidak tersedia.');
+    }
+  };
   const [showAddDestModal, setShowAddDestModal] = useState(false);
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
   const [showAddUserModal, setShowAddUserModal] = useState(false);
@@ -171,7 +228,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     .filter((b) => b.status === 'confirmed' || b.status === 'completed')
     .reduce((acc, curr) => acc + curr.totalPrice, 0);
   const totalOverallExpenses = expenses.reduce((acc, curr) => acc + curr.amount, 0);
-  const netProfit = totalGrossRevenue - totalOverallExpenses;
+  const netProfit = totalGrossRevenue - totalOverallExpenses - totalGatewayFees;
   const netProfitMargin = totalGrossRevenue > 0 ? ((netProfit / totalGrossRevenue) * 100).toFixed(1) : '0';
 
   const handleExportCsv = () => {
@@ -283,9 +340,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex">
+    <div className="relative min-h-screen text-white flex">
+      {/* BACKGROUND RANU KUMBOLO (SERAGAM DENGAN HALAMAN UTAMA) */}
+      <div className="triplay-page-bg" aria-hidden="true" />
+      <div className="fixed inset-0 z-[1] bg-slate-950/88 pointer-events-none" aria-hidden="true" />
+
       {/* SIDEBAR NAVIGATION */}
-      <aside className="w-64 bg-slate-900 border-r border-emerald-900/40 flex flex-col justify-between fixed inset-y-0 z-40">
+      <aside className="w-64 bg-slate-900/90 backdrop-blur-xl border-r border-emerald-900/40 flex flex-col justify-between fixed inset-y-0 z-40">
         <div>
           {/* LOGO */}
           <div className="h-16 flex items-center gap-3 px-6 border-b border-emerald-900/40 bg-slate-950/40">
@@ -453,7 +514,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       </aside>
 
       {/* RIGHT MAIN CONTENT AREA */}
-      <div className="flex-1 ml-64 flex flex-col min-w-0">
+      <div className="relative z-10 flex-1 ml-64 flex flex-col min-w-0">
         {/* TOP BAR */}
         <header className="h-16 bg-slate-900/90 backdrop-blur-xl border-b border-emerald-900/40 flex items-center justify-between px-8 sticky top-0 z-30">
           <div className="flex items-center gap-3">
@@ -533,7 +594,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </header>
 
         {/* PAGE CONTENT */}
-        <main className="flex-1 p-6 sm:p-8 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 space-y-6">
+        <main className="flex-1 p-6 sm:p-8 bg-transparent space-y-6">
           {/* SYSTEM BROADCAST BANNER (WHEN SUPERADMIN ADDS ADMIN STAFF) */}
           {latestAdminNotification && latestAdminNotification.type === 'admin_added' && (
             <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/80 via-neutral-900 to-slate-900 border border-emerald-500/30 flex items-center justify-between shadow-xl">
@@ -1343,12 +1404,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h1 className="text-3xl font-black text-white">Verifikasi Pemesanan & Bukti Bayar</h1>
+                  <h1 className="text-3xl font-black text-white">Verifikasi Pemesanan & Check-In</h1>
                   <p className="text-xs text-gray-400 mt-1">
-                    Validasi bukti transfer pengguna. Begitu pesanan disetujui, notifikasi otomatis WhatsApp & Email langsung terkirim ke pemesan.
+                    Validasi pembayaran, scan QR/kode E-Ticket basecamp, dan tugaskan tim guide/porter/shuttle.
                   </p>
                 </div>
               </div>
+
+              {/* BAR CHECK-IN QR / KODE TIKET */}
+              {onCheckInByCode && (
+                <div className="rounded-2xl bg-neutral-900/90 border border-emerald-500/30 p-5 space-y-3 shadow-lg">
+                  <div className="text-xs font-bold text-emerald-400 uppercase tracking-wider">
+                    Check-In Cepat Basecamp (QR / Kode Tiket)
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <input
+                      type="text"
+                      value={qrInput}
+                      onChange={(e) => setQrInput(e.target.value)}
+                      placeholder="Masukkan kode tiket (TKT-...) atau hasil scan QR..."
+                      className="flex-1 px-4 py-2.5 rounded-xl bg-black/40 border border-white/15 text-white text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (qrInput.trim()) {
+                          onCheckInByCode(qrInput.trim());
+                          setQrInput('');
+                        }
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition"
+                    >
+                      Verifikasi Check-In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleScanCameraQr}
+                      className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-bold text-xs transition"
+                    >
+                      Scan Kamera QR
+                    </button>
+                  </div>
+                  {qrCameraMsg && (
+                    <div className="text-[11px] text-amber-300">{qrCameraMsg}</div>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-4">
                 {bookings.length === 0 ? (
@@ -1413,7 +1514,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               • Ref: <span className="font-mono text-emerald-300">{booking.paymentReference}</span>
                             </span>
                           )}
+                          {booking.ticketCode && (
+                            <span>
+                              {' '}
+                              • Tiket: <span className="font-mono text-teal-300 font-bold">{booking.ticketCode}</span>
+                            </span>
+                          )}
+                          {booking.payment && booking.payment.gatewayFee > 0 && (
+                            <span>
+                              {' '}
+                              • Fee Gateway: <span className="font-mono text-rose-300">{formatRupiah(booking.payment.gatewayFee)}</span>
+                            </span>
+                          )}
                         </div>
+
+                        {booking.checkedInAt && (
+                          <div className="text-[11px] text-blue-300 bg-blue-950/40 px-3 py-1 rounded-lg border border-blue-500/30 w-fit flex items-center gap-1.5">
+                            <CheckCircle className="w-3.5 h-3.5" />
+                            <span>
+                              Sudah Check-In: <strong>{booking.checkedInAt}</strong>
+                            </span>
+                          </div>
+                        )}
+
+                        {(booking.assignedGuide || booking.assignedPorter || booking.assignedDriver) && (
+                          <div className="text-[11px] text-teal-200 bg-teal-950/30 px-3 py-1.5 rounded-lg border border-teal-500/20 w-fit flex flex-wrap gap-3">
+                            {booking.assignedGuide && <span>Guide: <strong>{booking.assignedGuide}</strong></span>}
+                            {booking.assignedPorter && <span>Porter: <strong>{booking.assignedPorter}</strong></span>}
+                            {booking.assignedDriver && <span>Shuttle: <strong>{booking.assignedDriver}</strong></span>}
+                          </div>
+                        )}
+
+                        {booking.participantsManifest && booking.participantsManifest.length > 0 && (
+                          <div className="text-[11px] text-neutral-300 bg-white/[0.03] px-3 py-2 rounded-lg border border-white/10 space-y-0.5">
+                            <div className="font-bold text-neutral-200">Manifest Simaksi ({booking.participantsManifest.length} orang):</div>
+                            {booking.participantsManifest.map((p, idx) => (
+                              <div key={idx}>
+                                {idx + 1}. {p.fullName} — NIK <span className="font-mono text-emerald-300">{p.identityNumber}</span>
+                                {p.age ? ` (${p.age} th)` : ''}
+                                {p.emergencyPhone ? ` • Darurat: ${p.emergencyPhone}` : ''}
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
                         {booking.approvedBy && (
                           <div className="text-[11px] text-emerald-400 bg-emerald-950/30 px-3 py-1 rounded-lg border border-emerald-500/20 w-fit flex items-center gap-1.5">
@@ -1427,6 +1570,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                       {/* ACTION BUTTONS */}
                       <div className="flex flex-wrap items-center gap-3 shrink-0">
+                        {(booking.status === 'confirmed' || booking.status === 'completed') && onAssignStaff && (
+                          <button
+                            onClick={() => openAssignModal(booking)}
+                            className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold transition flex items-center gap-1.5"
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            <span>Tugaskan Tim</span>
+                          </button>
+                        )}
+
+                        {(booking.status === 'confirmed' || booking.status === 'completed') && onViewTicket && (
+                          <button
+                            onClick={() => onViewTicket(booking)}
+                            className="px-4 py-2 rounded-xl bg-teal-600/20 text-teal-300 hover:bg-teal-600 hover:text-white border border-teal-500/30 text-xs font-bold transition flex items-center gap-1.5"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>E-Ticket QR</span>
+                          </button>
+                        )}
+
+                        {booking.status === 'confirmed' && !booking.checkedInAt && onCheckInBooking && (
+                          <button
+                            onClick={() => onCheckInBooking(booking)}
+                            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition shadow-lg shadow-blue-950 flex items-center gap-1.5"
+                          >
+                            <CheckCircle className="w-3.5 h-3.5" />
+                            <span>Check-In Basecamp</span>
+                          </button>
+                        )}
+
                         {booking.status === 'confirmed' && (
                           <button
                             onClick={() => setConfirmationModalBooking(booking)}
@@ -1499,6 +1672,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <th className="px-6 py-4 text-left">Kategori</th>
                       <th className="px-6 py-4 text-left">Lokasi</th>
                       <th className="px-6 py-4 text-left">Ketinggian</th>
+                      <th className="px-6 py-4 text-left">Kuota/Hari</th>
                       <th className="px-6 py-4 text-left">Harga</th>
                       <th className="px-6 py-4 text-left">Aksi</th>
                     </tr>
@@ -1521,6 +1695,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </td>
                         <td className="px-6 py-4">{d.location}</td>
                         <td className="px-6 py-4 font-mono">{d.altitude_mdpl} MDPL</td>
+                        <td className="px-6 py-4 font-bold text-teal-300">{d.daily_quota ?? 30} pax</td>
                         <td className="px-6 py-4 font-bold text-emerald-400">{formatRupiah(d.price)}</td>
                         <td className="px-6 py-4">
                           <button
@@ -1765,6 +1940,85 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TUGASKAN TIM (GUIDE / PORTER / SHUTTLE) */}
+      {assignModalBooking && onAssignStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+          <div className="bg-neutral-950 border border-white/15 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="text-base font-black text-white">Tugaskan Tim Lapangan</h3>
+                <p className="text-[11px] text-neutral-400">#{assignModalBooking.id} • {assignModalBooking.destinationName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssignModalBooking(null)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+              >
+                ✕
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onAssignStaff(assignModalBooking.id, {
+                  assignedGuide: assignGuide,
+                  assignedPorter: assignPorter,
+                  assignedDriver: assignDriver,
+                });
+                setAssignModalBooking(null);
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <label className="block text-neutral-300 font-bold mb-1">Guide Bertugas</label>
+                <input
+                  type="text"
+                  value={assignGuide}
+                  onChange={(e) => setAssignGuide(e.target.value)}
+                  placeholder="Nama guide lokal / APGI"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/15 text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-neutral-300 font-bold mb-1">Porter Logistik</label>
+                <input
+                  type="text"
+                  value={assignPorter}
+                  onChange={(e) => setAssignPorter(e.target.value)}
+                  placeholder="Nama porter (opsional)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/15 text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-neutral-300 font-bold mb-1">Driver Shuttle / Ojek</label>
+                <input
+                  type="text"
+                  value={assignDriver}
+                  onChange={(e) => setAssignDriver(e.target.value)}
+                  placeholder="Nama driver / ojek (opsional)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/15 text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAssignModalBooking(null)}
+                  className="px-4 py-2 rounded-xl bg-white/10 text-neutral-300 font-bold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+                >
+                  Simpan Penugasan
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -4,12 +4,16 @@ use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BookingController;
 use App\Http\Controllers\Api\DestinationController;
+use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\ProfileController;
 use App\Http\Controllers\Api\ServiceController;
 use Illuminate\Support\Facades\Route;
 
 // Public health check
 Route::get('/health', fn () => response()->json(['status' => 'ok', 'app' => 'Triplay API']));
+
+// Payment Gateway Webhook (server-to-server, diverifikasi dengan SHA-512 signature)
+Route::post('/webhooks/midtrans', [PaymentController::class, 'webhook']);
 
 // Auth
 Route::prefix('auth')->group(function () {
@@ -22,8 +26,14 @@ Route::prefix('auth')->group(function () {
     });
 });
 
+// Signed URL untuk akses bukti pembayaran privat (berlaku 60 menit)
+Route::get('/receipts/{identifier}', [BookingController::class, 'showReceipt'])
+    ->name('api.bookings.receipt')
+    ->middleware('signed');
+
 // Public catalog
 Route::get('/destinations', [DestinationController::class, 'index']);
+Route::get('/destinations/{id}/availability', [DestinationController::class, 'availability']);
 Route::get('/destinations/{id}', [DestinationController::class, 'show']);
 Route::get('/services', [ServiceController::class, 'index']);
 
@@ -35,6 +45,11 @@ Route::middleware('api.auth')->group(function () {
     Route::get('/bookings', [BookingController::class, 'index']);
     Route::post('/bookings', [BookingController::class, 'store']);
     Route::post('/bookings/{identifier}/receipt', [BookingController::class, 'uploadReceipt']);
+    Route::get('/bookings/{identifier}/ticket', [PaymentController::class, 'ticket']);
+
+    // Payment Gateway (Midtrans Snap + Simulasi Sandbox Lokal)
+    Route::post('/payments/create/{identifier}', [PaymentController::class, 'create']);
+    Route::post('/payments/simulate/{identifier}', [PaymentController::class, 'simulate']);
 
     // Admin & Superadmin routes
     Route::middleware('api.role:admin,superadmin')->group(function () {
@@ -47,6 +62,8 @@ Route::middleware('api.auth')->group(function () {
         Route::delete('/services/{id}', [ServiceController::class, 'destroy']);
 
         Route::patch('/bookings/{identifier}/status', [BookingController::class, 'updateStatus']);
+        Route::patch('/admin/bookings/{identifier}/assign', [BookingController::class, 'assignStaff']);
+        Route::post('/admin/bookings/{identifier}/check-in', [PaymentController::class, 'checkIn']);
 
         Route::prefix('admin')->group(function () {
             Route::get('/users', [AdminController::class, 'users']);

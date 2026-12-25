@@ -13,11 +13,11 @@ export const Hero: React.FC<HeroProps> = ({ onExploreClick, onServicesClick }) =
   const { ref: trustRef, isVisible: isTrustVisible } = useScrollReveal({ threshold: 0.1 });
 
   return (
-    <section className="relative overflow-hidden pt-12 pb-20 md:pt-20 md:pb-32 border-b border-white/5">
+    <section id="home" className="relative overflow-hidden min-h-[calc(100vh-5rem)] flex items-center pt-14 pb-20 md:pt-20 md:pb-24">
       {/* Background glow effects */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[350px] bg-emerald-500/10 blur-[130px] rounded-full pointer-events-none" />
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10 w-full">
         <div
           ref={heroRef}
           className={`max-w-3xl transition-all duration-700 ${
@@ -32,9 +32,9 @@ export const Hero: React.FC<HeroProps> = ({ onExploreClick, onServicesClick }) =
           </div>
 
           {/* HEADLINE */}
-          <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-white leading-[1.1] mb-6 tracking-tight">
+          <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-white leading-[1.1] mb-6 tracking-tight text-shadow-xl">
             Temukan{' '}
-            <span className="bg-gradient-to-r from-emerald-400 via-teal-300 to-emerald-200 bg-clip-text text-transparent">
+            <span className="text-emerald-400">
               Petualangan Healing
             </span>{' '}
             Favoritmu
@@ -58,10 +58,17 @@ export const Hero: React.FC<HeroProps> = ({ onExploreClick, onServicesClick }) =
 
             <button
               onClick={onServicesClick}
-              className="inline-flex items-center gap-2 px-7 py-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-bold transition active:scale-95 touch-manipulation"
+              className="inline-flex items-center gap-2 px-7 py-4 rounded-xl bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white font-bold transition active:scale-95 touch-manipulation"
             >
               <span>Layanan Tambahan</span>
             </button>
+
+            <a
+              href="#contact"
+              className="inline-flex items-center gap-2 px-7 py-4 rounded-xl bg-black/30 hover:bg-black/45 backdrop-blur-md border border-white/15 text-neutral-200 hover:text-white font-bold transition active:scale-95 touch-manipulation"
+            >
+              <span>Hubungi Kami</span>
+            </a>
 
           </div>
         </div>
