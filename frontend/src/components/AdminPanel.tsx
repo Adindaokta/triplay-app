@@ -116,6 +116,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Modals state
   const [viewingReceiptBooking, setViewingReceiptBooking] = useState<BookingRecord | null>(null);
+  const [viewingParticipantsBooking, setViewingParticipantsBooking] = useState<BookingRecord | null>(null);
   const [confirmationModalBooking, setConfirmationModalBooking] = useState<BookingRecord | null>(null);
   const [assignModalBooking, setAssignModalBooking] = useState<BookingRecord | null>(null);
   const [assignGuide, setAssignGuide] = useState('');
@@ -1610,6 +1611,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           </button>
                         )}
 
+                        <button
+                          type="button"
+                          onClick={() => setViewingParticipantsBooking(booking)}
+                          className="px-4 py-2 rounded-xl bg-slate-700/60 text-slate-200 hover:bg-slate-600 hover:text-white border border-slate-600/50 text-xs font-bold transition flex items-center gap-1.5"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>Peserta ({booking.participantsManifest?.length || booking.participants})</span>
+                        </button>
+
                         {booking.paymentReceipt ? (
                           <button
                             onClick={() => setViewingReceiptBooking(booking)}
@@ -1646,7 +1656,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
           )}
-
           {/* VIEW: DESTINASI */}
           {activeMenu === 'destinations' && (
             <div className="space-y-6">
@@ -1939,6 +1948,85 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL VIEW PARTICIPANTS / MANIFEST PESERTA */}
+      {viewingParticipantsBooking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-[#111827] border border-slate-700 p-6 text-slate-100 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-700 pb-3 mb-4">
+              <div>
+                <h3 className="text-lg font-bold text-white">
+                  Manifest Peserta Pendakian
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {viewingParticipantsBooking.id} • {viewingParticipantsBooking.destinationName} • {viewingParticipantsBooking.bookingDate}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingParticipantsBooking(null)}
+                className="text-slate-400 hover:text-white text-xl leading-none"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-xl bg-slate-800/70 p-3 text-sm border border-slate-700">
+              <p className="text-xs text-emerald-400 font-semibold mb-1">
+                Pemesan Utama (Penanggung Jawab)
+              </p>
+              <p className="font-bold text-white">
+                {viewingParticipantsBooking.customerName} — {viewingParticipantsBooking.customerPhone || '-'}
+              </p>
+              {viewingParticipantsBooking.customerEmail && (
+                <p className="text-xs text-slate-400">{viewingParticipantsBooking.customerEmail}</p>
+              )}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-700 text-xs text-slate-400">
+                    <th className="py-2 pr-3">No</th>
+                    <th className="py-2 pr-3">Nama Lengkap</th>
+                    <th className="py-2 pr-3">NIK / No. Identitas</th>
+                    <th className="py-2 pr-3">Umur</th>
+                    <th className="py-2">Kontak Darurat</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {viewingParticipantsBooking.participantsManifest && viewingParticipantsBooking.participantsManifest.length > 0 ? (
+                    viewingParticipantsBooking.participantsManifest.map((peserta, idx) => (
+                      <tr key={idx} className="hover:bg-slate-800/40">
+                        <td className="py-2.5 pr-3">{idx + 1}</td>
+                        <td className="py-2.5 pr-3 font-medium text-white">{peserta.fullName}</td>
+                        <td className="py-2.5 pr-3 text-slate-300">{peserta.identityNumber || '-'}</td>
+                        <td className="py-2.5 pr-3 text-slate-300">{peserta.age ? `${peserta.age} th` : '-'}</td>
+                        <td className="py-2.5 text-amber-300">{peserta.emergencyPhone || '-'}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-center text-slate-400">
+                        Data rincian peserta belum tersedia untuk pemesanan ini.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setViewingParticipantsBooking(null)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-bold text-white transition"
+              >
+                Tutup
+              </button>
             </div>
           </div>
         </div>
